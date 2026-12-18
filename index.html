@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Главная — FinTracker</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body data-page="home">
+  <div class="app-shell">
+    <!-- Левый сайдбар -->
+    <aside class="main-nav" aria-label="Основная навигация">
+      <div>
+        <a href="index.html" class="brand">
+          <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span>
+          <span class="brand-name">FinTracker</span>
+        </a>
+        <div class="nav-section-label">Разделы</div>
+        <nav class="nav-pages">
+          <a href="index.html" class="nav-btn active" aria-current="page" aria-label="Главная" title="Главная">
+            <span class="icon" aria-hidden="true">🏠</span>
+            <span class="label">Главная</span>
+          </a>
+          <a href="transactions.html" class="nav-btn" aria-label="Транзакции" title="Транзакции">
+            <span class="icon" aria-hidden="true">💳</span>
+            <span class="label">Транзакции</span>
+          </a>
+          <a href="analytics.html" class="nav-btn" aria-label="Аналитика" title="Аналитика">
+            <span class="icon" aria-hidden="true">📊</span>
+            <span class="label">Аналитика</span>
+          </a>
+        </nav>
+      </div>
+      <div class="nav-utilities">
+        <button type="button" id="sidebar-theme-toggle" class="nav-utility-btn" aria-label="Переключить тему" title="Переключить тему">
+          <span class="icon" aria-hidden="true">🌙</span>
+          <span class="label">Тёмная тема</span>
+        </button>
+        <a href="categories.html" class="nav-utility-btn" aria-label="Категории" title="Категории">
+          <span class="icon" aria-hidden="true">📁</span>
+          <span class="label">Категории</span>
+        </a>
+        <a href="settings.html" class="nav-utility-btn" aria-label="Настройки" title="Настройки">
+          <span class="icon" aria-hidden="true">⚙️</span>
+          <span class="label">Настройки</span>
+        </a>
+      </div>
+    </aside>
+
+    <!-- Основной контент -->
+    <main id="app-content" class="container" aria-live="polite">
+      <!-- Динамически рендерится JavaScript -->
+    </main>
+  </div>
+
+  <!-- Контейнер для модальных окон -->
+  <div id="modal-container" aria-hidden="true"></div>
+
+  <!-- Контейнер для уведомлений -->
+  <div id="notification-container" role="status" aria-live="polite" aria-atomic="true"></div>
+
+  <script src="script.js"></script>
+</body>
+</html>
