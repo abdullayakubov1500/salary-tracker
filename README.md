@@ -1,6 +1,6 @@
 # FinTracker — Учёт личных финансов
 
-🌐 **Демо на Vercel:** https://salary-tracker-1930.vercel.app
+🌐 **Демо на Vercel:** https://salary-tracker-ten-omega.vercel.app
 
 Многостраничное веб-приложение для учёта личных финансов с регистрацией/авторизацией пользователей, аналитикой и хранением данных в **Turso (libSQL / SQLite)**.
 
