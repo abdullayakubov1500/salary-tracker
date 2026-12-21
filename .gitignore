@@ -1,0 +1,8 @@
+node_modules/
+.env
+.env.local
+*.db
+*.sqlite
+*.sqlite-journal
+*.db-wal
+*.db-shm

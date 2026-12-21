@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Вход и регистрация — FinTracker</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body data-page="login">
+  <main class="auth-shell">
+    <section class="auth-card">
+      <div class="auth-brand">
+        <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span>
+        <span class="brand-name">FinTracker</span>
+      </div>
+      <p class="auth-subtitle">Учёт личных финансов</p>
+
+      <div class="auth-tabs" role="tablist" aria-label="Вход или регистрация">
+        <button type="button" id="tab-login" class="auth-tab active" role="tab" aria-selected="true">Вход</button>
+        <button type="button" id="tab-register" class="auth-tab" role="tab" aria-selected="false">Регистрация</button>
+      </div>
+
+      <form id="auth-form" class="auth-form">
+        <div class="form-group">
+          <label for="auth-username">Имя пользователя</label>
+          <input type="text" id="auth-username" name="username" required minlength="3" maxlength="32" autocomplete="username" placeholder="Например, abdulla">
+        </div>
+        <div class="form-group">
+          <label for="auth-password">Пароль</label>
+          <input type="password" id="auth-password" name="password" required minlength="4" autocomplete="current-password" placeholder="Минимум 4 символа">
+        </div>
+        <div id="auth-error" class="auth-error hidden" role="alert"></div>
+        <button type="submit" id="auth-submit-btn" class="btn-primary auth-submit">Войти</button>
+      </form>
+    </section>
+  </main>
+
+  <script src="script.js"></script>
+</body>
+</html>

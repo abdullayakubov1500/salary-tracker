@@ -141,66 +141,89 @@ const Utils = {
   }
 };
 
-// Модуль управления данными
+// Модуль управления данными (REST API + SQLite)
 class DataManager {
   constructor() {
-    this.storageKeys = {
-      transactions: 'finance_transactions',
-      categories: 'finance_categories',
-      settings: 'finance_settings'
+    this.cache = {
+      user: null,
+      transactions: [],
+      categories: structuredClone(defaultCategories),
+      settings: { ...defaultSettings }
     };
     this.onError = null;
-    this.init();
   }
 
-  _read(key, fallback) {
-    try {
-      const raw = localStorage.getItem(key);
-      if (raw === null) return fallback;
-      return JSON.parse(raw);
-    } catch (error) {
-      console.error(`Ошибка чтения localStorage (${key}):`, error);
-      if (typeof this.onError === 'function') {
-        this.onError('Ошибка чтения данных из хранилища');
-      }
-      return fallback;
+  async _request(url, options = {}) {
+    const response = await fetch(url, {
+      headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+      ...options
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (response.status === 401 && !options.skipAuthRedirect) {
+      window.location.href = 'login.html';
+      const err = new Error(payload.error || 'Требуется авторизация');
+      err.status = 401;
+      throw err;
     }
+    if (!response.ok) {
+      const err = new Error(payload.error || `Ошибка сервера (${response.status})`);
+      err.status = response.status;
+      throw err;
+    }
+    return payload;
   }
 
-  _write(key, value) {
+  async init() {
     try {
-      localStorage.setItem(key, JSON.stringify(value));
+      const data = await this._request('/api/bootstrap');
+      this.cache = {
+        user: data.user || null,
+        transactions: Array.isArray(data.transactions) ? data.transactions : [],
+        categories: data.categories || structuredClone(defaultCategories),
+        settings: data.settings || { ...defaultSettings }
+      };
       return true;
     } catch (error) {
-      console.error(`Ошибка записи в localStorage (${key}):`, error);
+      if (error.status === 401) return false;
+      console.error('Ошибка загрузки данных с сервера:', error);
       if (typeof this.onError === 'function') {
-        this.onError('Ошибка сохранения данных в хранилище');
+        this.onError('Не удалось загрузить данные с сервера');
       }
       return false;
     }
   }
 
-  init() {
-    try {
-      if (!localStorage.getItem(this.storageKeys.categories)) {
-        this.saveCategories(structuredClone(defaultCategories));
-      }
-      if (!localStorage.getItem(this.storageKeys.settings)) {
-        this.saveSettings({ ...defaultSettings });
-      }
-      if (!localStorage.getItem(this.storageKeys.transactions)) {
-        this.saveTransactions([]);
-      }
-    } catch (error) {
-      console.error('Ошибка инициализации localStorage:', error);
-    }
+  getUser() {
+    return this.cache.user;
+  }
+
+  async login(username, password) {
+    return this._request('/api/auth/login', {
+      method: 'POST',
+      skipAuthRedirect: true,
+      body: JSON.stringify({ username, password })
+    });
+  }
+
+  async register(username, password) {
+    return this._request('/api/auth/register', {
+      method: 'POST',
+      skipAuthRedirect: true,
+      body: JSON.stringify({ username, password })
+    });
+  }
+
+  async logout() {
+    await this._request('/api/auth/logout', {
+      method: 'POST',
+      skipAuthRedirect: true
+    });
+    this.cache.user = null;
   }
 
   // Транзакции
   getTransactions() {
-    const list = this._read(this.storageKeys.transactions, []);
-    if (!Array.isArray(list)) return [];
-    return [...list].sort((a, b) => {
+    return [...this.cache.transactions].sort((a, b) => {
       if (b.date !== a.date) {
         return b.date.localeCompare(a.date);
       }
@@ -208,149 +231,122 @@ class DataManager {
     });
   }
 
-  saveTransactions(transactions) {
-    return this._write(this.storageKeys.transactions, transactions);
+  async addTransaction(transaction) {
+    const created = await this._request('/api/transactions', {
+      method: 'POST',
+      body: JSON.stringify(transaction)
+    });
+    this.cache.transactions.push(created);
+    return created;
   }
 
-  addTransaction(transaction) {
-    const transactions = this.getTransactions();
-    const newTransaction = {
-      id: Utils.generateUUID(),
-      type: transaction.type === 'income' ? 'income' : 'expense',
-      categoryId: String(transaction.categoryId),
-      amount: Math.round(Number(transaction.amount) * 100) / 100,
-      description: String(transaction.description || '').trim(),
-      date: transaction.date,
-      createdAt: Date.now()
-    };
-    transactions.push(newTransaction);
-    this.saveTransactions(transactions);
-    return newTransaction;
-  }
-
-  updateTransaction(id, updates) {
-    const transactions = this.getTransactions();
-    const index = transactions.findIndex((t) => t.id === id);
-    if (index === -1) return null;
-
-    const updated = {
-      ...transactions[index],
-      ...updates,
-      id: transactions[index].id,
-      amount: updates.amount !== undefined
-        ? Math.round(Number(updates.amount) * 100) / 100
-        : transactions[index].amount,
-      description: updates.description !== undefined
-        ? String(updates.description).trim()
-        : transactions[index].description
-    };
-    transactions[index] = updated;
-    this.saveTransactions(transactions);
+  async updateTransaction(id, updates) {
+    const updated = await this._request(`/api/transactions/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(updates)
+    });
+    const index = this.cache.transactions.findIndex((t) => t.id === id);
+    if (index !== -1) {
+      this.cache.transactions[index] = updated;
+    }
     return updated;
   }
 
-  deleteTransaction(id) {
-    const transactions = this.getTransactions();
-    const filtered = transactions.filter((t) => t.id !== id);
-    this.saveTransactions(filtered);
-    return filtered.length !== transactions.length;
+  async deleteTransaction(id) {
+    await this._request(`/api/transactions/${encodeURIComponent(id)}`, {
+      method: 'DELETE'
+    });
+    const prevLen = this.cache.transactions.length;
+    this.cache.transactions = this.cache.transactions.filter((t) => t.id !== id);
+    return this.cache.transactions.length !== prevLen;
   }
 
   // Категории
   getCategories() {
-    const categories = this._read(this.storageKeys.categories, structuredClone(defaultCategories));
     return {
-      expense: Array.isArray(categories?.expense) ? categories.expense : [...defaultExpenseCategories],
-      income: Array.isArray(categories?.income) ? categories.income : [...defaultIncomeCategories]
+      expense: Array.isArray(this.cache.categories?.expense)
+        ? this.cache.categories.expense
+        : [...defaultExpenseCategories],
+      income: Array.isArray(this.cache.categories?.income)
+        ? this.cache.categories.income
+        : [...defaultIncomeCategories]
     };
   }
 
-  saveCategories(categories) {
-    return this._write(this.storageKeys.categories, categories);
+  async addCategory(type, category) {
+    const created = await this._request('/api/categories', {
+      method: 'POST',
+      body: JSON.stringify({ type, ...category })
+    });
+    this.cache.categories[type].push(created);
+    return created;
   }
 
-  addCategory(type, category) {
-    const categories = this.getCategories();
-    const list = categories[type];
-    if (!list) throw new Error('Неверный тип категории');
-
-    const baseId = category.id
-      ? Utils.slugifyCategory(category.id)
-      : Utils.slugifyCategory(category.name);
-
-    let uniqueId = baseId;
-    let counter = 1;
-    const allIds = new Set([
-      ...categories.expense.map((c) => c.id),
-      ...categories.income.map((c) => c.id)
-    ]);
-    while (allIds.has(uniqueId)) {
-      uniqueId = `${baseId}_${counter++}`;
-    }
-
-    const newCategory = {
-      id: uniqueId,
-      name: String(category.name).trim(),
-      icon: String(category.icon || '📦').trim() || '📦',
-      system: false
-    };
-
-    list.push(newCategory);
-    this.saveCategories(categories);
-    return newCategory;
-  }
-
-  updateCategory(type, id, updates) {
-    const categories = this.getCategories();
-    const list = categories[type];
-    if (!list) return null;
-
+  async updateCategory(type, id, updates) {
+    const updated = await this._request(
+      `/api/categories/${encodeURIComponent(type)}/${encodeURIComponent(id)}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(updates)
+      }
+    );
+    const list = this.cache.categories[type] || [];
     const index = list.findIndex((c) => c.id === id);
-    if (index === -1) return null;
-
-    list[index] = {
-      ...list[index],
-      name: updates.name !== undefined ? String(updates.name).trim() : list[index].name,
-      icon: updates.icon !== undefined ? (String(updates.icon).trim() || '📦') : list[index].icon
-    };
-    this.saveCategories(categories);
-    return list[index];
+    if (index !== -1) {
+      list[index] = updated;
+    }
+    return updated;
   }
 
-  deleteCategory(type, id) {
-    const categories = this.getCategories();
-    const list = categories[type];
-    if (!list) return false;
-
-    const target = list.find((c) => c.id === id);
-    if (!target) return false;
-    if (target.system) {
-      throw new Error('Системную категорию нельзя удалить');
-    }
-
-    categories[type] = list.filter((c) => c.id !== id);
-    this.saveCategories(categories);
+  async deleteCategory(type, id) {
+    await this._request(
+      `/api/categories/${encodeURIComponent(type)}/${encodeURIComponent(id)}`,
+      { method: 'DELETE' }
+    );
+    this.cache.categories[type] = (this.cache.categories[type] || []).filter((c) => c.id !== id);
     return true;
   }
 
   // Настройки
   getSettings() {
-    const settings = this._read(this.storageKeys.settings, { ...defaultSettings });
     return {
-      currency: settings?.currency || defaultSettings.currency,
-      theme: settings?.theme === 'dark' ? 'dark' : 'light'
+      currency: this.cache.settings?.currency || defaultSettings.currency,
+      theme: this.cache.settings?.theme === 'dark' ? 'dark' : 'light'
     };
   }
 
-  saveSettings(settings) {
-    return this._write(this.storageKeys.settings, settings);
+  async updateSetting(key, value) {
+    const updated = await this._request('/api/settings', {
+      method: 'PUT',
+      body: JSON.stringify({ [key]: value })
+    });
+    this.cache.settings = updated;
+    return updated;
   }
 
-  updateSetting(key, value) {
-    const settings = this.getSettings();
-    settings[key] = value;
-    this.saveSettings(settings);
-    return settings;
+  async importAll(data) {
+    const next = await this._request('/api/import', {
+      method: 'POST',
+      body: JSON.stringify(data)
+    });
+    this.cache = {
+      transactions: Array.isArray(next.transactions) ? next.transactions : [],
+      categories: next.categories || structuredClone(defaultCategories),
+      settings: next.settings || { ...defaultSettings }
+    };
+    return this.cache;
+  }
+
+  async resetAll() {
+    const next = await this._request('/api/reset', {
+      method: 'POST'
+    });
+    this.cache = {
+      transactions: Array.isArray(next.transactions) ? next.transactions : [],
+      categories: next.categories || structuredClone(defaultCategories),
+      settings: next.settings || { ...defaultSettings }
+    };
+    return this.cache;
   }
 }
 
@@ -498,7 +494,7 @@ class ExportImportManager {
   importFromJSON(file) {
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
-      reader.onload = (e) => {
+      reader.onload = async (e) => {
         try {
           const data = JSON.parse(e.target.result);
 
@@ -529,11 +525,13 @@ class ExportImportManager {
             throw new Error('Некорректные данные транзакций в файле');
           }
 
-          this.dm.saveTransactions(data.transactions);
-          this.dm.saveCategories(data.categories);
-          this.dm.saveSettings({
-            currency: data.settings.currency || defaultSettings.currency,
-            theme: data.settings.theme === 'dark' ? 'dark' : 'light'
+          await this.dm.importAll({
+            transactions: data.transactions,
+            categories: data.categories,
+            settings: {
+              currency: data.settings.currency || defaultSettings.currency,
+              theme: data.settings.theme === 'dark' ? 'dark' : 'light'
+            }
           });
 
           resolve();
@@ -625,15 +623,34 @@ class UIManager {
   setupEventListeners() {
     const sidebarThemeBtn = document.getElementById('sidebar-theme-toggle');
     if (sidebarThemeBtn) {
-      sidebarThemeBtn.addEventListener('click', () => {
-        this.toggleTheme();
+      sidebarThemeBtn.addEventListener('click', async () => {
+        await this.toggleTheme();
         this.renderCurrentView();
+      });
+    }
+
+    const user = this.dm.getUser();
+    const sidebarUser = document.getElementById('sidebar-user');
+    const sidebarUsername = document.getElementById('sidebar-username');
+    if (user && sidebarUser && sidebarUsername) {
+      sidebarUsername.textContent = user.username;
+      sidebarUser.classList.remove('hidden');
+    }
+
+    const logoutBtn = document.getElementById('sidebar-logout-btn');
+    if (logoutBtn) {
+      logoutBtn.addEventListener('click', async () => {
+        try {
+          await this.dm.logout();
+        } finally {
+          window.location.href = 'login.html';
+        }
       });
     }
 
     // Делегирование кликов в основном контенте
     const appContent = document.getElementById('app-content');
-    appContent.addEventListener('click', (e) => {
+    appContent.addEventListener('click', async (e) => {
       const target = e.target.closest('button');
       if (!target) return;
 
@@ -670,9 +687,13 @@ class UIManager {
       if (target.classList.contains('delete-transaction-btn')) {
         const id = target.dataset.id;
         if (confirm('Удалить транзакцию?')) {
-          this.dm.deleteTransaction(id);
-          this.renderCurrentView();
-          this.showNotification('Транзакция удалена', 'success');
+          try {
+            await this.dm.deleteTransaction(id);
+            this.renderCurrentView();
+            this.showNotification('Транзакция удалена', 'success');
+          } catch (error) {
+            this.showNotification(error.message, 'error');
+          }
         }
         return;
       }
@@ -698,7 +719,7 @@ class UIManager {
         const { id, type } = target.dataset;
         if (confirm('Удалить категорию?')) {
           try {
-            this.dm.deleteCategory(type, id);
+            await this.dm.deleteCategory(type, id);
             this.renderCurrentView();
             this.showNotification('Категория удалена', 'success');
           } catch (error) {
@@ -709,7 +730,7 @@ class UIManager {
       }
 
       if (target.id === 'theme-toggle-btn') {
-        this.toggleTheme();
+        await this.toggleTheme();
         this.renderCurrentView();
         return;
       }
@@ -728,8 +749,14 @@ class UIManager {
 
       if (target.id === 'reset-data-btn') {
         if (confirm('Вы уверены? Все данные будут удалены безвозвратно!')) {
-          localStorage.clear();
-          location.reload();
+          try {
+            await this.dm.resetAll();
+            this.loadTheme();
+            this.renderCurrentView();
+            this.showNotification('Все данные сброшены', 'info');
+          } catch (error) {
+            this.showNotification(error.message, 'error');
+          }
         }
       }
     });
@@ -776,8 +803,12 @@ class UIManager {
       }
 
       if (target.id === 'currency-select') {
-        this.dm.updateSetting('currency', target.value);
-        this.showNotification('Валюта обновлена', 'success');
+        try {
+          await this.dm.updateSetting('currency', target.value);
+          this.showNotification('Валюта обновлена', 'success');
+        } catch (error) {
+          this.showNotification(error.message, 'error');
+        }
         return;
       }
 
@@ -1535,7 +1566,7 @@ class UIManager {
         });
       });
 
-      document.getElementById('transaction-form').addEventListener('submit', (e) => {
+      document.getElementById('transaction-form').addEventListener('submit', async (e) => {
         e.preventDefault();
         const formData = new FormData(e.target);
         const transaction = {
@@ -1552,16 +1583,20 @@ class UIManager {
           return;
         }
 
-        if (isEdit) {
-          this.dm.updateTransaction(data.id, transaction);
-          this.showNotification('Транзакция обновлена', 'success');
-        } else {
-          this.dm.addTransaction(transaction);
-          this.showNotification('Транзакция добавлена', 'success');
-        }
+        try {
+          if (isEdit) {
+            await this.dm.updateTransaction(data.id, transaction);
+            this.showNotification('Транзакция обновлена', 'success');
+          } else {
+            await this.dm.addTransaction(transaction);
+            this.showNotification('Транзакция добавлена', 'success');
+          }
 
-        this.hideModal();
-        this.renderCurrentView();
+          this.hideModal();
+          this.renderCurrentView();
+        } catch (error) {
+          this.showNotification(error.message, 'error');
+        }
       });
 
       document.getElementById('transaction-amount').focus();
@@ -1599,7 +1634,7 @@ class UIManager {
         </div>
       `;
 
-      document.getElementById('category-form').addEventListener('submit', (e) => {
+      document.getElementById('category-form').addEventListener('submit', async (e) => {
         e.preventDefault();
         const formData = new FormData(e.target);
         const name = String(formData.get('name') || '').trim();
@@ -1610,16 +1645,20 @@ class UIManager {
           return;
         }
 
-        if (isEdit) {
-          this.dm.updateCategory(catType, data.category.id, { name, icon });
-          this.showNotification('Категория обновлена', 'success');
-        } else {
-          this.dm.addCategory(catType, { name, icon });
-          this.showNotification('Категория добавлена', 'success');
-        }
+        try {
+          if (isEdit) {
+            await this.dm.updateCategory(catType, data.category.id, { name, icon });
+            this.showNotification('Категория обновлена', 'success');
+          } else {
+            await this.dm.addCategory(catType, { name, icon });
+            this.showNotification('Категория добавлена', 'success');
+          }
 
-        this.hideModal();
-        this.renderCurrentView();
+          this.hideModal();
+          this.renderCurrentView();
+        } catch (error) {
+          this.showNotification(error.message, 'error');
+        }
       });
 
       document.getElementById('category-name').focus();
@@ -1816,10 +1855,10 @@ class UIManager {
     }
   }
 
-  toggleTheme() {
+  async toggleTheme() {
     const settings = this.dm.getSettings();
     const newTheme = settings.theme === 'light' ? 'dark' : 'light';
-    this.dm.updateSetting('theme', newTheme);
+    await this.dm.updateSetting('theme', newTheme);
     this.loadTheme();
   }
 }
@@ -1830,8 +1869,73 @@ let calculator;
 let uiManager;
 let exportImportManager;
 
-document.addEventListener('DOMContentLoaded', () => {
+async function initAuthPage(dm) {
+  try {
+    const me = await dm._request('/api/auth/me', { skipAuthRedirect: true });
+    if (me?.user) {
+      window.location.href = 'index.html';
+      return;
+    }
+  } catch {
+    // Пользователь не авторизован — остаёмся на странице входа
+  }
+
+  let mode = 'login';
+  const tabLogin = document.getElementById('tab-login');
+  const tabRegister = document.getElementById('tab-register');
+  const submitBtn = document.getElementById('auth-submit-btn');
+  const passwordInput = document.getElementById('auth-password');
+  const errorBox = document.getElementById('auth-error');
+  const form = document.getElementById('auth-form');
+
+  const setMode = (nextMode) => {
+    mode = nextMode;
+    const isLogin = mode === 'login';
+    tabLogin.classList.toggle('active', isLogin);
+    tabLogin.setAttribute('aria-selected', String(isLogin));
+    tabRegister.classList.toggle('active', !isLogin);
+    tabRegister.setAttribute('aria-selected', String(!isLogin));
+    submitBtn.textContent = isLogin ? 'Войти' : 'Зарегистрироваться';
+    passwordInput.autocomplete = isLogin ? 'current-password' : 'new-password';
+    errorBox.classList.add('hidden');
+    errorBox.textContent = '';
+  };
+
+  tabLogin.addEventListener('click', () => setMode('login'));
+  tabRegister.addEventListener('click', () => setMode('register'));
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    errorBox.classList.add('hidden');
+    errorBox.textContent = '';
+
+    const username = document.getElementById('auth-username').value.trim();
+    const password = passwordInput.value;
+
+    try {
+      if (mode === 'login') {
+        await dm.login(username, password);
+      } else {
+        await dm.register(username, password);
+      }
+      window.location.href = 'index.html';
+    } catch (err) {
+      errorBox.textContent = err.message || 'Ошибка авторизации';
+      errorBox.classList.remove('hidden');
+    }
+  });
+}
+
+document.addEventListener('DOMContentLoaded', async () => {
   dataManager = new DataManager();
+  if (document.body.dataset.page === 'login') {
+    await initAuthPage(dataManager);
+    return;
+  }
+
+  const ready = await dataManager.init();
+  if (!ready) return;
+
   calculator = new Calculator(dataManager);
   exportImportManager = new ExportImportManager(dataManager);
   uiManager = new UIManager(dataManager, calculator, exportImportManager);
