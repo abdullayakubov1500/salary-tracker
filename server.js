@@ -10,9 +10,28 @@ const SESSION_COOKIE = 'fintracker_session';
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 const db = new FinanceDatabase();
+let dbInitPromise = null;
+
+function ensureDbInitialized() {
+  if (!dbInitPromise) {
+    dbInitPromise = db.init().catch((err) => {
+      dbInitPromise = null;
+      throw err;
+    });
+  }
+  return dbInitPromise;
+}
 
 app.use(express.json({ limit: '2mb' }));
 app.use(express.static(__dirname));
+app.use('/api', async (_req, _res, next) => {
+  try {
+    await ensureDbInitialized();
+    next();
+  } catch (err) {
+    next(err);
+  }
+});
 
 function parseCookies(cookieHeader) {
   const cookies = {};
@@ -350,14 +369,18 @@ app.use((err, _req, res, _next) => {
   res.status(500).json({ error: 'Внутренняя ошибка сервера' });
 });
 
-db.init()
-  .then(() => {
-    app.listen(PORT, () => {
-      const mode = db.isRemote ? 'Turso' : 'local SQLite (file:finance.db)';
-      console.log(`FinTracker server listening on http://localhost:${PORT} [${mode}]`);
+if (require.main === module) {
+  ensureDbInitialized()
+    .then(() => {
+      app.listen(PORT, () => {
+        const mode = db.isRemote ? 'Turso' : 'local SQLite (file:finance.db)';
+        console.log(`FinTracker server listening on http://localhost:${PORT} [${mode}]`);
+      });
+    })
+    .catch((err) => {
+      console.error('Ошибка инициализации базы данных:', err);
+      process.exit(1);
     });
-  })
-  .catch((err) => {
-    console.error('Ошибка инициализации базы данных:', err);
-    process.exit(1);
-  });
+}
+
+module.exports = app;
