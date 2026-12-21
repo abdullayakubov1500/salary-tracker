@@ -1,4 +1,5 @@
 require('dotenv').config({ quiet: true });
+const path = require('node:path');
 const crypto = require('node:crypto');
 const express = require('express');
 const { FinanceDatabase } = require('./db');
@@ -24,6 +25,9 @@ function ensureDbInitialized() {
 
 app.use(express.json({ limit: '2mb' }));
 app.use(express.static(__dirname));
+app.get('/', (_req, res) => {
+  res.sendFile(path.join(__dirname, 'index.html'));
+});
 app.use('/api', async (_req, _res, next) => {
   try {
     await ensureDbInitialized();
